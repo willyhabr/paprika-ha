@@ -149,3 +149,29 @@ async def test_selected_recipe_survives_restart(hass: HomeAssistant) -> None:
     assert state.state == "Flapjacks"
     assert state.attributes["ingredients"] == "oats"
     assert state.attributes["entity_picture"] == "https://x/p.jpg"
+
+
+async def test_select_recipe_fetches_recipe_afresh_for_a_live_photo_link(
+    hass: HomeAssistant, paprika: FakePaprika
+) -> None:
+    await _set_up(hass)
+    await _search(hass, query="banana")
+    paprika.recipes[BANANA_BREAD]["photo_url"] = "https://example.com/fresh.jpg"
+    paprika.requests.clear()
+
+    await hass.services.async_call(DOMAIN, "select_recipe", {"query": "banana"}, blocking=True)
+
+    assert f"sync/recipe/{BANANA_BREAD}" in paprika.paths()
+    assert hass.states.get(SELECTED).attributes["photo_url"] == "https://example.com/fresh.jpg"
+
+
+async def test_select_recipe_shows_saved_copy_when_refetch_fails(
+    hass: HomeAssistant, paprika: FakePaprika
+) -> None:
+    await _set_up(hass)
+    await _search(hass, query="banana")
+    paprika.fail(f"sync/recipe/{BANANA_BREAD}", 500)
+
+    await hass.services.async_call(DOMAIN, "select_recipe", {"query": "banana"}, blocking=True)
+
+    assert hass.states.get(SELECTED).state == "Banana Bread"

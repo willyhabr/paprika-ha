@@ -120,6 +120,14 @@ async def _async_select_recipe(call: ServiceCall) -> ServiceResponse:
             translation_placeholders={"query": query},
         )
     entry, recipe = found[0]
+    try:
+        # photo_url is a signed link that expires minutes after it is fetched (seen on a
+        # live account), so a cached recipe's link is likely dead: fetch this one afresh.
+        recipe = await entry.runtime_data.client.get_recipe(recipe["uid"])
+    except (aiohttp.ClientError, TimeoutError) as err:
+        _LOGGER.warning(
+            "Could not refresh recipe %s, showing the saved copy: %s", recipe["uid"], err
+        )
     if (sensor := entry.runtime_data.selected_recipe) is not None:
         sensor.select(recipe)
     if call.return_response:
