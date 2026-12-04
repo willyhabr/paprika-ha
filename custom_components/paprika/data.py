@@ -6,6 +6,7 @@ if TYPE_CHECKING:
 
     from .api import PaprikaApi
     from .coordinator import PaprikaCoordinator
+    from .library import LibraryStore
     from .sensor import PaprikaSelectedRecipe
 
 
@@ -20,4 +21,5 @@ type PaprikaConfigEntry = ConfigEntry[PaprikaApiConfig]
 class PaprikaRuntimeData:
     client: "PaprikaApi"
     coordinator: "PaprikaCoordinator"
+    library: "LibraryStore"
     selected_recipe: "PaprikaSelectedRecipe | None" = None

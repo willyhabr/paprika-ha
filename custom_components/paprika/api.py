@@ -6,6 +6,7 @@ import logging
 import uuid
 from datetime import date
 from enum import Enum
+from http import HTTPStatus
 from collections.abc import Awaitable, Callable
 from typing import Any, NewType, Optional, TypedDict, cast
 
@@ -15,9 +16,22 @@ _LOGGER = logging.getLogger(__name__)
 
 START_DATE_FILTER = date(2025, 1, 1)  # Only process meals after this date (see issue #13)
 
-# How many recipes get_all_recipes fetches at once. Recipes come one request each,
-# so a large library is fetched a few at a time rather than all at once.
-LIBRARY_FETCH_CONCURRENCY = 4
+# get_all_recipes waits after a 429 Too Many Requests: the Retry-After header when
+# Paprika sends one, otherwise LIBRARY_BACKOFF seconds, doubling, at most
+# LIBRARY_MAX_WAIT, for LIBRARY_RETRIES tries of the same recipe.
+LIBRARY_BACKOFF = 2
+LIBRARY_MAX_WAIT = 60
+LIBRARY_RETRIES = 6
+
+
+def _retry_after(err: aiohttp.ClientResponseError) -> float | None:
+    """The seconds a Retry-After header asks for, if there is one in seconds."""
+    value = (err.headers or {}).get("Retry-After")
+    try:
+        return min(float(value), LIBRARY_MAX_WAIT) if value is not None else None
+    except ValueError:
+        return None
+
 
 MealId = NewType("MealId", str)
 RecipeID = NewType("RecipeID", str)
@@ -136,6 +150,8 @@ class PaprikaApi:
         # Every recipe in the account, for searching by name. Kept apart from
         # _recipe_cache, which holds only the recipes behind planned meals.
         self._library_cache: dict[RecipeID, Recipe] = {}
+        self._library_lock = asyncio.Lock()
+        self._sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
         # The last sync/status read, and each list endpoint's last result with the
         # status counter it was read at. See _cached.
         self._status: SyncStatus | None = None
@@ -271,27 +287,54 @@ class PaprikaApi:
         """Get every recipe in the account, re-fetching only those that are new or changed.
 
         `sync/recipes` lists only uids and hashes, so the first call fetches every
-        recipe, a few at a time; later calls fetch only recipes whose hash changed.
-        A recipe that fails to fetch falls back to its cached copy, or is left out
-        with a warning, and is retried on the next call. Deleted recipes are dropped.
+        recipe, one at a time; later calls fetch only recipes whose hash changed.
+        Paprika answers too many requests in a row with 429 Too Many Requests
+        (seen on a live account, fetching 4 at once), so a 429 waits and tries
+        that recipe again. A recipe that still fails falls back to its cached copy,
+        or is left out with a warning, and is retried on the next call. Deleted
+        recipes are dropped. Calls made while one is running wait for it and share
+        its result rather than fetching again.
         """
-        hashes = await self.get_recipe_hashes()
-        semaphore = asyncio.Semaphore(LIBRARY_FETCH_CONCURRENCY)
-
-        async def fetch(uid: RecipeID) -> tuple[RecipeID, Recipe | None]:
-            cached = self._library_cache.get(uid)
-            if cached and cached.get("hash") == hashes[uid]:
-                return uid, cached
-            async with semaphore:
+        async with self._library_lock:
+            hashes = await self.get_recipe_hashes()
+            library: dict[RecipeID, Recipe] = {}
+            for uid, recipe_hash in hashes.items():
+                cached = self._library_cache.get(uid)
+                if cached and cached.get("hash") == recipe_hash:
+                    library[uid] = cached
+                    continue
                 try:
-                    return uid, await self.get_recipe(uid)
+                    library[uid] = await self._get_recipe_patiently(uid)
                 except (aiohttp.ClientError, TimeoutError) as err:
                     _LOGGER.warning("Could not fetch recipe %s: %s", uid, err)
-                    return uid, cached
+                    if cached:
+                        library[uid] = cached
+                if uid in library:
+                    # Kept as it comes, so a save mid-way doesn't lose what was fetched.
+                    self._library_cache[uid] = library[uid]
+            self._library_cache = library
+            return self._library_cache
 
-        results = await asyncio.gather(*(fetch(uid) for uid in hashes))
-        self._library_cache = {uid: recipe for uid, recipe in results if recipe}
-        return self._library_cache
+    async def _get_recipe_patiently(self, uid: RecipeID) -> Recipe:
+        """Get a recipe, waiting and trying again while Paprika says too many requests."""
+        for attempt in range(LIBRARY_RETRIES + 1):
+            try:
+                return await self.get_recipe(uid)
+            except aiohttp.ClientResponseError as err:
+                if err.status != HTTPStatus.TOO_MANY_REQUESTS or attempt == LIBRARY_RETRIES:
+                    raise
+                wait = _retry_after(err) or min(LIBRARY_BACKOFF * 2**attempt, LIBRARY_MAX_WAIT)
+                _LOGGER.debug("Too many requests, waiting %ss before recipe %s", wait, uid)
+                await self._sleep(wait)
+        raise AssertionError("unreachable")
+
+    def library_snapshot(self) -> dict[RecipeID, Recipe]:
+        """The recipes fetched so far, to save between restarts."""
+        return dict(self._library_cache)
+
+    def restore_library(self, recipes: dict[RecipeID, Recipe]) -> None:
+        """Start from recipes saved before a restart; only those changed since are fetched."""
+        self._library_cache = dict(recipes)
 
     async def get_groceries(self) -> list[GroceryListItem]:
         """Get grocery list items, for all lists."""

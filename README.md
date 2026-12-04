@@ -52,7 +52,7 @@ content: |
   {{ state_attr('sensor.paprika_selected_recipe', 'directions') }}
 ```
 
-Paprika's API lists recipes without their names, so the first search after Home Assistant starts fetches every recipe, a few at a time; with a large collection this can take a minute. Later searches fetch only the recipes that changed.
+Paprika's API lists recipes without their names, so the first search fetches every recipe, one at a time; Paprika limits how fast recipes can be fetched, so with a large collection this can take several minutes. The recipes are saved, so later searches, also after a restart, fetch only the recipes that changed. Once you have searched, Home Assistant catches up on changed recipes in the background when it starts.
 
 ### Grocery Lists
 

@@ -91,7 +91,7 @@ async def _async_find(
         try:
             # A fresh status means a recipe added since the last poll is found.
             await client.refresh_status()
-            library = (await client.get_all_recipes()).values()
+            library = (await entry.runtime_data.library.async_get_all()).values()
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cannot_connect"

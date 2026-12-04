@@ -60,6 +60,7 @@ class FakePaprika:
         self.requests: list[tuple[str, str]] = []
         self.posted: dict[str, list[list[dict]]] = {}
         self._failures: dict[str, int | BaseException] = {}
+        self._transient: dict[str, list] = {}
 
     # Test helpers
 
@@ -70,6 +71,10 @@ class FakePaprika:
     def fail(self, path: str, error: int | BaseException = 500) -> None:
         """Make `path` return an HTTP error status, or raise an exception, from now on."""
         self._failures[path] = error
+
+    def fail_times(self, path: str, error: int, times: int, headers: dict | None = None) -> None:
+        """Make `path` return an HTTP error status for its next `times` requests, then recover."""
+        self._transient[path] = [error, times, headers or {}]
 
     def recover(self, path: str) -> None:
         """Undo `fail`, so `path` is served normally again."""
@@ -106,6 +111,10 @@ class FakePaprika:
         headers = kwargs.get("headers") or {}
         if headers.get("Authorization") != f"Bearer {TOKEN}":
             return _error(401, "Unauthorized.")
+
+        if (transient := self._transient.get(path)) and transient[1] > 0:
+            transient[1] -= 1
+            return _error(transient[0], "Simulated failure.", transient[2])
 
         failure = self._failures.get(path)
         if isinstance(failure, BaseException):
@@ -166,11 +175,12 @@ def _ok(result: Any) -> CallbackResult:
     return CallbackResult(status=200, payload={"result": result})
 
 
-def _error(status: int, message: str) -> CallbackResult:
+def _error(status: int, message: str, headers: dict | None = None) -> CallbackResult:
     return CallbackResult(
         status=status,
         reason=HTTPStatus(status).phrase,
         payload={"error": {"code": 0, "message": message}},
+        headers=headers,
     )
 
 
