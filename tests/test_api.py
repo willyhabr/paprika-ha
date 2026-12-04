@@ -1,5 +1,6 @@
 """Tests for PaprikaApi, run against the fake Paprika account."""
 
+import asyncio
 from datetime import date
 from http import HTTPStatus
 from typing import Any
@@ -11,6 +12,7 @@ from homeassistant.setup import async_setup_component
 import pytest
 
 from custom_components.paprika.api import (
+    LIBRARY_RETRIES,
     START_DATE_FILTER,
     PaprikaApi,
     PaprikaAuthenticationError,
@@ -347,3 +349,164 @@ async def test_get_recipes_retries_failed_recipe_while_counter_unchanged(
 
     assert uid in recipes
     assert paprika.paths() == ["sync/status", f"sync/recipe/{uid}"]
+
+
+async def test_get_all_recipes_fetches_every_recipe_once_until_it_changes(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    listed = [r["uid"] for r in paprika.data["recipes"]]
+
+    recipes = await client.get_all_recipes()
+
+    # Two listed recipes have no full fixture: the fake returns 404 and they are left out.
+    assert set(recipes) == set(paprika.recipes)
+    assert sorted(p for p in paprika.paths() if p.startswith("sync/recipe/")) == sorted(
+        f"sync/recipe/{uid}" for uid in listed
+    )
+
+    paprika.requests.clear()
+    edited = next(iter(paprika.recipes))
+    paprika.edit_recipe(edited, name="Renamed")
+    recipes = await client.get_all_recipes()
+
+    fetched = [p for p in paprika.paths() if p.startswith("sync/recipe/")]
+    missing = {f"sync/recipe/{uid}" for uid in listed if uid not in paprika.recipes}
+    assert set(fetched) == {f"sync/recipe/{edited}"} | missing
+    assert recipes[edited]["name"] == "Renamed"
+
+
+async def test_get_all_recipes_keeps_cached_copy_when_refetch_fails(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    uid = next(iter(paprika.recipes))
+    first = await client.get_all_recipes()
+    paprika.edit_recipe(uid, name="Renamed")
+    paprika.fail(f"sync/recipe/{uid}", 500)
+
+    recipes = await client.get_all_recipes()
+
+    assert recipes[uid] == first[uid]
+
+
+async def test_get_all_recipes_drops_deleted_recipe(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    uid = next(iter(paprika.recipes))
+    await client.get_all_recipes()
+    paprika.edit("recipes", lambda items: items.remove(next(i for i in items if i["uid"] == uid)))
+
+    recipes = await client.get_all_recipes()
+
+    assert uid not in recipes
+
+
+async def test_get_all_recipes_keeps_planned_meal_recipes_cache(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    """Searching the library doesn't evict the recipes the calendars use."""
+    uid = next(iter(paprika.recipes))
+    await client.get_recipes({uid})
+    await client.get_all_recipes()
+    paprika.requests.clear()
+
+    await client.get_recipes({uid})
+
+    assert paprika.paths() == ["sync/recipes"]
+
+
+def _record_waits(client: PaprikaApi) -> list[float]:
+    """Make the client's waits instant, and log how long each would have been."""
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    client._sleep = sleep
+    return waits
+
+
+async def test_get_all_recipes_waits_and_retries_on_too_many_requests(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    waits = _record_waits(client)
+    uid = next(iter(paprika.recipes))
+    paprika.fail_times(f"sync/recipe/{uid}", HTTPStatus.TOO_MANY_REQUESTS, 2)
+
+    recipes = await client.get_all_recipes()
+
+    assert uid in recipes
+    assert waits == [2, 4]
+    assert paprika.paths().count(f"sync/recipe/{uid}") == 3
+
+
+async def test_get_all_recipes_waits_as_long_as_retry_after_says(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    waits = _record_waits(client)
+    uid = next(iter(paprika.recipes))
+    paprika.fail_times(
+        f"sync/recipe/{uid}", HTTPStatus.TOO_MANY_REQUESTS, 1, headers={"Retry-After": "7"}
+    )
+
+    await client.get_all_recipes()
+
+    assert waits == [7]
+
+
+async def test_get_all_recipes_gives_up_after_retries(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    _record_waits(client)
+    uid = next(iter(paprika.recipes))
+    paprika.fail(f"sync/recipe/{uid}", HTTPStatus.TOO_MANY_REQUESTS)
+
+    recipes = await client.get_all_recipes()
+
+    assert uid not in recipes
+    assert paprika.paths().count(f"sync/recipe/{uid}") == LIBRARY_RETRIES + 1
+
+
+async def test_get_all_recipes_does_not_retry_other_errors(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    waits = _record_waits(client)
+    uid = next(iter(paprika.recipes))
+    paprika.fail(f"sync/recipe/{uid}", 500)
+
+    await client.get_all_recipes()
+
+    assert waits == []
+    assert paprika.paths().count(f"sync/recipe/{uid}") == 1
+
+
+async def test_concurrent_get_all_recipes_fetch_each_recipe_once(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    first, second = await asyncio.gather(client.get_all_recipes(), client.get_all_recipes())
+
+    assert first == second
+    for uid in paprika.recipes:
+        assert paprika.paths().count(f"sync/recipe/{uid}") == 1
+
+
+async def test_restored_library_fetches_only_changed_recipes(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    saved = await client.get_all_recipes()
+    edited = next(iter(paprika.recipes))
+    paprika.edit_recipe(edited, name="Renamed")
+    fresh = PaprikaApi(TOKEN)
+    fresh.restore_library(saved)
+    paprika.requests.clear()
+
+    try:
+        recipes = await fresh.get_all_recipes()
+    finally:
+        await fresh.async_close()
+
+    fetched = {p for p in paprika.paths() if p.startswith("sync/recipe/")}
+    missing = {f"sync/recipe/{r['uid']}" for r in paprika.data["recipes"]} - {
+        f"sync/recipe/{uid}" for uid in paprika.recipes
+    }
+    assert fetched == {f"sync/recipe/{edited}"} | missing
+    assert recipes[edited]["name"] == "Renamed"

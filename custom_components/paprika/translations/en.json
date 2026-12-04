@@ -37,5 +37,33 @@
                 "html": "HTML"
             }
         }
+    },
+    "services": {
+        "search_recipes": {
+            "name": "Search recipes",
+            "description": "Finds recipes in your Paprika account by name and returns them: name, description, ingredients, directions, notes, servings, times, source and photo. Names are matched ignoring case and accents, best match first; recipes in the trash are left out. The first search fetches every recipe once; later ones fetch only recipes that changed.",
+            "fields": {
+                "query": {
+                    "name": "Name",
+                    "description": "The recipe name, or part of it."
+                },
+                "limit": {
+                    "name": "Limit",
+                    "description": "The most recipes to return."
+                },
+                "config_entry_id": {
+                    "name": "Account",
+                    "description": "The Paprika account to search. All of them when left out."
+                }
+            }
+        }
+    },
+    "exceptions": {
+        "not_loaded": {
+            "message": "No Paprika account is set up and loaded."
+        },
+        "cannot_connect": {
+            "message": "Could not reach Paprika to search the recipes."
+        }
     }
 }
