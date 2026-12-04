@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_SEARCH_RECIPES = "search_recipes"
+SERVICE_SELECT_RECIPE = "select_recipe"
 ATTR_QUERY = "query"
 ATTR_LIMIT = "limit"
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
@@ -56,6 +57,13 @@ SEARCH_RECIPES_SCHEMA = vol.Schema(
     }
 )
 
+SELECT_RECIPE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_QUERY): vol.All(cv.string, vol.Length(min=1)),
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+    }
+)
+
 
 def _loaded_entries(hass: HomeAssistant, entry_id: str | None) -> list[PaprikaConfigEntry]:
     entries = [
@@ -72,24 +80,51 @@ def _response(recipe: Recipe) -> dict[str, Any]:
     return {field: recipe.get(field) for field in RECIPE_FIELDS}
 
 
-async def _async_search_recipes(call: ServiceCall) -> ServiceResponse:
-    """Search every loaded account's recipes by name."""
-    query: str = call.data[ATTR_QUERY]
-    limit: int = call.data[ATTR_LIMIT]
+async def _async_find(
+    call: ServiceCall, query: str, limit: int
+) -> list[tuple[PaprikaConfigEntry, Recipe]]:
+    """Search every loaded account's recipes by name, best match first."""
     recipes: list[Recipe] = []
+    owner: dict[int, PaprikaConfigEntry] = {}
     for entry in _loaded_entries(call.hass, call.data.get(ATTR_CONFIG_ENTRY_ID)):
         client = entry.runtime_data.client
         try:
             # A fresh status means a recipe added since the last poll is found.
             await client.refresh_status()
-            recipes.extend((await client.get_all_recipes()).values())
+            library = (await client.get_all_recipes()).values()
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
+        for recipe in library:
+            owner[id(recipe)] = entry
+            recipes.append(recipe)
     found = search_recipes(recipes, query, limit)
     _LOGGER.debug("Found %s recipes for %r", len(found), query)
-    return {"recipes": [_response(recipe) for recipe in found]}
+    return [(owner[id(recipe)], recipe) for recipe in found]
+
+
+async def _async_search_recipes(call: ServiceCall) -> ServiceResponse:
+    found = await _async_find(call, call.data[ATTR_QUERY], call.data[ATTR_LIMIT])
+    return {"recipes": [_response(recipe) for _, recipe in found]}
+
+
+async def _async_select_recipe(call: ServiceCall) -> ServiceResponse:
+    """Put the best match on the account's Selected recipe sensor."""
+    query: str = call.data[ATTR_QUERY]
+    found = await _async_find(call, query, 1)
+    if not found:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="recipe_not_found",
+            translation_placeholders={"query": query},
+        )
+    entry, recipe = found[0]
+    if (sensor := entry.runtime_data.selected_recipe) is not None:
+        sensor.select(recipe)
+    if call.return_response:
+        return {"recipe": _response(recipe)}
+    return None
 
 
 def async_setup_services(hass: HomeAssistant) -> None:
@@ -100,4 +135,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _async_search_recipes,
         schema=SEARCH_RECIPES_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SELECT_RECIPE,
+        _async_select_recipe,
+        schema=SELECT_RECIPE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )

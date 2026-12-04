@@ -16,7 +16,7 @@ from .coordinator import PaprikaCoordinator
 from .data import PaprikaConfigEntry, PaprikaRuntimeData
 from .services import async_setup_services
 
-_PLATFORMS: list[Platform] = [Platform.CALENDAR, Platform.TODO]
+_PLATFORMS: list[Platform] = [Platform.CALENDAR, Platform.SENSOR, Platform.TODO]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
