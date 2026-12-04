@@ -56,6 +56,20 @@
           "description": "The Paprika account to search. All of them when left out."
         }
       }
+    },
+    "select_recipe": {
+      "name": "Select recipe",
+      "description": "Finds the recipe whose name best matches, as Search recipes does, and puts it on the Paprika selected recipe sensor for a dashboard to show: its name as the state, and the ingredients, directions, notes, servings, times, source and photo as attributes. Also returns the recipe.",
+      "fields": {
+        "query": {
+          "name": "Name",
+          "description": "The recipe name, or part of it."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "The Paprika account to search. All of them when left out."
+        }
+      }
     }
   },
   "exceptions": {
@@ -64,6 +78,9 @@
     },
     "cannot_connect": {
       "message": "Could not reach Paprika to search the recipes."
+    },
+    "recipe_not_found": {
+      "message": "No recipe matches \"{query}\"."
     }
   }
 }

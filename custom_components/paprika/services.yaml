@@ -16,3 +16,14 @@ search_recipes:
       selector:
         config_entry:
           integration: paprika
+select_recipe:
+  fields:
+    query:
+      required: true
+      example: "Banana bread"
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: paprika

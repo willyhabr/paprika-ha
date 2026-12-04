@@ -31,7 +31,26 @@ data:
 response_variable: found
 ```
 
-`found.recipes` is a list. Each recipe has `uid`, `name`, `description`, `ingredients`, `directions`, `notes`, `servings`, `prep_time`, `cook_time`, `total_time`, `source`, `source_url`, `photo_url` and `image_url`, as Paprika stores them: ingredients and directions are text with one item per line. `photo_url` is a signed link that Paprika makes expire a few minutes after the recipe is fetched, so a recipe found in the saved library may carry a dead one.
+`found.recipes` is a list. Each recipe has `uid`, `name`, `description`, `ingredients`, `directions`, `notes`, `servings`, `prep_time`, `cook_time`, `total_time`, `source`, `source_url`, `photo_url` and `image_url`, as Paprika stores them: ingredients and directions are text with one item per line. `photo_url` is a signed link that Paprika makes expire a few minutes after the recipe is fetched, so a recipe found in the saved library may carry a dead one; Select recipe fetches its recipe afresh for that reason.
+
+The **Select recipe** action (`paprika.select_recipe`) picks the best match the same way and puts it on the **Paprika selected recipe** sensor (`sensor.paprika_selected_recipe`), so a dashboard can show it: the state is the recipe's name, the picture its photo, and the attributes hold the same fields as above. It keeps the last recipe across restarts, and leaves its attributes out of the recorder, since a recipe's text can be long.
+
+```yaml
+action: paprika.select_recipe
+data:
+  query: banana bread
+```
+
+A markdown card can then show it:
+
+```yaml
+type: markdown
+title: "{{ states('sensor.paprika_selected_recipe') }}"
+content: |
+  {{ state_attr('sensor.paprika_selected_recipe', 'ingredients') }}
+
+  {{ state_attr('sensor.paprika_selected_recipe', 'directions') }}
+```
 
 Paprika's API lists recipes without their names, so the first search fetches every recipe, one at a time; Paprika limits how fast recipes can be fetched, so with a large collection this can take several minutes. The recipes are saved, so later searches, also after a restart, fetch only the recipes that changed. Once you have searched, Home Assistant catches up on changed recipes in the background when it starts.
 

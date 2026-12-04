@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_SEARCH_RECIPES = "search_recipes"
+SERVICE_SELECT_RECIPE = "select_recipe"
 ATTR_QUERY = "query"
 ATTR_LIMIT = "limit"
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
@@ -52,6 +53,13 @@ SEARCH_RECIPES_SCHEMA = vol.Schema(
         vol.Optional(ATTR_LIMIT, default=DEFAULT_LIMIT): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=MAX_LIMIT)
         ),
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+    }
+)
+
+SELECT_RECIPE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_QUERY): vol.All(cv.string, vol.Length(min=1)),
         vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
     }
 )
@@ -101,6 +109,32 @@ async def _async_search_recipes(call: ServiceCall) -> ServiceResponse:
     return {"recipes": [_response(recipe) for _, recipe in found]}
 
 
+async def _async_select_recipe(call: ServiceCall) -> ServiceResponse:
+    """Put the best match on the account's Selected recipe sensor."""
+    query: str = call.data[ATTR_QUERY]
+    found = await _async_find(call, query, 1)
+    if not found:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="recipe_not_found",
+            translation_placeholders={"query": query},
+        )
+    entry, recipe = found[0]
+    try:
+        # photo_url is a signed link that expires minutes after it is fetched (seen on a
+        # live account), so a cached recipe's link is likely dead: fetch this one afresh.
+        recipe = await entry.runtime_data.client.get_recipe(recipe["uid"])
+    except (aiohttp.ClientError, TimeoutError) as err:
+        _LOGGER.warning(
+            "Could not refresh recipe %s, showing the saved copy: %s", recipe["uid"], err
+        )
+    if (sensor := entry.runtime_data.selected_recipe) is not None:
+        sensor.select(recipe)
+    if call.return_response:
+        return {"recipe": _response(recipe)}
+    return None
+
+
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the integration's actions."""
     hass.services.async_register(
@@ -109,4 +143,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _async_search_recipes,
         schema=SEARCH_RECIPES_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SELECT_RECIPE,
+        _async_select_recipe,
+        schema=SELECT_RECIPE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
