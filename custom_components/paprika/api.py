@@ -1,3 +1,4 @@
+import asyncio
 import gzip
 import io
 import json
@@ -13,6 +14,10 @@ import aiohttp
 _LOGGER = logging.getLogger(__name__)
 
 START_DATE_FILTER = date(2025, 1, 1)  # Only process meals after this date (see issue #13)
+
+# How many recipes get_all_recipes fetches at once. Recipes come one request each,
+# so a large library is fetched a few at a time rather than all at once.
+LIBRARY_FETCH_CONCURRENCY = 4
 
 MealId = NewType("MealId", str)
 RecipeID = NewType("RecipeID", str)
@@ -70,6 +75,11 @@ class Recipe(TypedDict):
     total_time: str
     source: str
     source_url: str
+    description: str
+    categories: list[str]
+    photo_url: str | None
+    image_url: str | None
+    in_trash: bool
 
 
 class GroceryList(TypedDict):
@@ -123,6 +133,9 @@ class PaprikaApi:
         self.session = aiohttp.ClientSession("https://www.paprikaapp.com/api/v2/")
         self.session.headers["authorization"] = f"Bearer {self.access_token}"
         self._recipe_cache: dict[RecipeID, Recipe] = {}
+        # Every recipe in the account, for searching by name. Kept apart from
+        # _recipe_cache, which holds only the recipes behind planned meals.
+        self._library_cache: dict[RecipeID, Recipe] = {}
         # The last sync/status read, and each list endpoint's last result with the
         # status counter it was read at. See _cached.
         self._status: SyncStatus | None = None
@@ -253,6 +266,32 @@ class PaprikaApi:
                     recipes[uid] = cached
         self._recipe_cache = recipes
         return recipes
+
+    async def get_all_recipes(self) -> dict[RecipeID, Recipe]:
+        """Get every recipe in the account, re-fetching only those that are new or changed.
+
+        `sync/recipes` lists only uids and hashes, so the first call fetches every
+        recipe, a few at a time; later calls fetch only recipes whose hash changed.
+        A recipe that fails to fetch falls back to its cached copy, or is left out
+        with a warning, and is retried on the next call. Deleted recipes are dropped.
+        """
+        hashes = await self.get_recipe_hashes()
+        semaphore = asyncio.Semaphore(LIBRARY_FETCH_CONCURRENCY)
+
+        async def fetch(uid: RecipeID) -> tuple[RecipeID, Recipe | None]:
+            cached = self._library_cache.get(uid)
+            if cached and cached.get("hash") == hashes[uid]:
+                return uid, cached
+            async with semaphore:
+                try:
+                    return uid, await self.get_recipe(uid)
+                except (aiohttp.ClientError, TimeoutError) as err:
+                    _LOGGER.warning("Could not fetch recipe %s: %s", uid, err)
+                    return uid, cached
+
+        results = await asyncio.gather(*(fetch(uid) for uid in hashes))
+        self._library_cache = {uid: recipe for uid, recipe in results if recipe}
+        return self._library_cache
 
     async def get_groceries(self) -> list[GroceryListItem]:
         """Get grocery list items, for all lists."""

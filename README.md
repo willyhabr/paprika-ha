@@ -19,6 +19,22 @@ Set **Recipe in calendar events** under the integration's **Configure** button (
 
 Recipes are fetched for meals planned from two weeks ago onward, and only re-fetched when they change in Paprika.
 
+### Searching recipes
+
+The **Search recipes** action (`paprika.search_recipes`) finds recipes in your account by name and returns them, for use in scripts and automations: to show a recipe on a dashboard, read it out, or send it to a phone. Names are matched ignoring case and accents, and the best matches come first: the whole name, then names starting with what you searched for, then names with it at the start of a word, anywhere in the name, and last names holding every word of the search in any order. Recipes in the trash are left out.
+
+```yaml
+action: paprika.search_recipes
+data:
+  query: banana bread
+  limit: 1
+response_variable: found
+```
+
+`found.recipes` is a list. Each recipe has `uid`, `name`, `description`, `ingredients`, `directions`, `notes`, `servings`, `prep_time`, `cook_time`, `total_time`, `source`, `source_url`, `photo_url` and `image_url`, as Paprika stores them: ingredients and directions are text with one item per line.
+
+Paprika's API lists recipes without their names, so the first search after Home Assistant starts fetches every recipe, a few at a time; with a large collection this can take a minute. Later searches fetch only the recipes that changed.
+
 ### Grocery Lists
 
 The integration exposes each grocery list from your Paprika account as a 'todo list' entity in Home Assistant. 

@@ -1,0 +1,18 @@
+search_recipes:
+  fields:
+    query:
+      required: true
+      example: "Banana bread"
+      selector:
+        text:
+    limit:
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: paprika

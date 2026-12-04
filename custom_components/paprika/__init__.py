@@ -7,16 +7,26 @@ from datetime import timedelta
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 from .api import PaprikaApi
 from .const import DOMAIN
 from .coordinator import PaprikaCoordinator
 from .data import PaprikaConfigEntry, PaprikaRuntimeData
+from .services import async_setup_services
 
 _PLATFORMS: list[Platform] = [Platform.CALENDAR, Platform.TODO]
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 LOGGER = logging.getLogger(__name__)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the integration's actions, once, whether or not an account is set up yet."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PaprikaConfigEntry) -> bool:

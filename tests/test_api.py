@@ -347,3 +347,66 @@ async def test_get_recipes_retries_failed_recipe_while_counter_unchanged(
 
     assert uid in recipes
     assert paprika.paths() == ["sync/status", f"sync/recipe/{uid}"]
+
+
+async def test_get_all_recipes_fetches_every_recipe_once_until_it_changes(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    listed = [r["uid"] for r in paprika.data["recipes"]]
+
+    recipes = await client.get_all_recipes()
+
+    # Two listed recipes have no full fixture: the fake returns 404 and they are left out.
+    assert set(recipes) == set(paprika.recipes)
+    assert sorted(p for p in paprika.paths() if p.startswith("sync/recipe/")) == sorted(
+        f"sync/recipe/{uid}" for uid in listed
+    )
+
+    paprika.requests.clear()
+    edited = next(iter(paprika.recipes))
+    paprika.edit_recipe(edited, name="Renamed")
+    recipes = await client.get_all_recipes()
+
+    fetched = [p for p in paprika.paths() if p.startswith("sync/recipe/")]
+    missing = {f"sync/recipe/{uid}" for uid in listed if uid not in paprika.recipes}
+    assert set(fetched) == {f"sync/recipe/{edited}"} | missing
+    assert recipes[edited]["name"] == "Renamed"
+
+
+async def test_get_all_recipes_keeps_cached_copy_when_refetch_fails(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    uid = next(iter(paprika.recipes))
+    first = await client.get_all_recipes()
+    paprika.edit_recipe(uid, name="Renamed")
+    paprika.fail(f"sync/recipe/{uid}", 500)
+
+    recipes = await client.get_all_recipes()
+
+    assert recipes[uid] == first[uid]
+
+
+async def test_get_all_recipes_drops_deleted_recipe(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    uid = next(iter(paprika.recipes))
+    await client.get_all_recipes()
+    paprika.edit("recipes", lambda items: items.remove(next(i for i in items if i["uid"] == uid)))
+
+    recipes = await client.get_all_recipes()
+
+    assert uid not in recipes
+
+
+async def test_get_all_recipes_keeps_planned_meal_recipes_cache(
+    client: PaprikaApi, paprika: FakePaprika
+) -> None:
+    """Searching the library doesn't evict the recipes the calendars use."""
+    uid = next(iter(paprika.recipes))
+    await client.get_recipes({uid})
+    await client.get_all_recipes()
+    paprika.requests.clear()
+
+    await client.get_recipes({uid})
+
+    assert paprika.paths() == ["sync/recipes"]
