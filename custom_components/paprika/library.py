@@ -11,6 +11,8 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant
 
     from .api import PaprikaApi, Recipe, RecipeID
@@ -36,6 +38,20 @@ class LibraryStore:
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.library"
         )
+        self._listeners: list[Callable[[], None]] = []
+
+    def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call `listener` whenever the library changes; returns a function that stops it."""
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    def recipes(self) -> list[Recipe]:
+        """The recipes fetched so far."""
+        return list(self._client.library_snapshot().values())
+
+    def _notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
 
     async def async_load(self) -> bool:
         """Give the client the saved recipes. True if there were any."""
@@ -43,6 +59,7 @@ class LibraryStore:
         recipes: dict[RecipeID, Recipe] = (data or {}).get("recipes") or {}
         if recipes:
             self._client.restore_library(recipes)
+            self._notify()
         return bool(recipes)
 
     async def async_get_all(self) -> dict[RecipeID, Recipe]:
@@ -51,14 +68,19 @@ class LibraryStore:
             return await self._client.get_all_recipes()
         finally:
             self._store.async_delay_save(self._data, SAVE_DELAY)
+            self._notify()
 
     async def async_refresh(self) -> None:
         """Catch up on recipes changed since they were saved; for a background task."""
         try:
-            await self._client.refresh_status()
-            await self.async_get_all()
+            await self.async_update()
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.warning("Could not refresh the recipe library: %s", err)
+
+    async def async_update(self) -> None:
+        """Catch up on recipes changed since they were saved, raising if Paprika can't be reached."""
+        await self._client.refresh_status()
+        await self.async_get_all()
 
     def _data(self) -> dict[str, Any]:
         return {"recipes": self._client.library_snapshot()}
