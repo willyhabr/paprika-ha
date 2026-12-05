@@ -101,18 +101,18 @@ async def test_recipe_list_counts_and_names_recipes_after_a_search(
     assert state.attributes["recipes"] == names
 
 
-async def test_recipe_list_sorts_ignoring_case_and_accents(
+async def test_recipe_list_sorts_ignoring_case_accents_and_leading_punctuation(
     hass: HomeAssistant, paprika: FakePaprika
 ) -> None:
     first, second, third = list(paprika.recipes)
     paprika.edit_recipe(first, name="pão")
-    paprika.edit_recipe(second, name="Ovo")
+    paprika.edit_recipe(second, name="*Ovo*")
     paprika.edit_recipe(third, name="Abóbora")
     await _set_up(hass)
 
     await _search(hass)
 
-    assert hass.states.get(LIST).attributes["recipes"] == ["Abóbora", "Ovo", "pão"]
+    assert hass.states.get(LIST).attributes["recipes"] == ["Abóbora", "*Ovo*", "pão"]
 
 
 async def test_recipe_list_leaves_out_trash(hass: HomeAssistant, paprika: FakePaprika) -> None:

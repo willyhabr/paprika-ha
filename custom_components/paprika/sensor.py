@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -35,6 +36,12 @@ RECIPE_ATTRIBUTES = (
     "source_url",
     "photo_url",
 )
+
+
+def _sort_key(name: str) -> str:
+    """Sort ignoring case, accents and leading punctuation, so "*Bolo*" sorts under B."""
+    return re.sub(r"^\W+", "", normalize(name))
+
 
 # A state is at most 255 characters.
 MAX_STATE_LENGTH = 255
@@ -122,7 +129,7 @@ class PaprikaRecipeList(SensorEntity):
             self._attr_native_value = None
             self._attr_extra_state_attributes = {}
             return
-        names = sorted((r.get("name") or "" for r in recipes), key=normalize)
+        names = sorted((r.get("name") or "" for r in recipes), key=_sort_key)
         self._attr_native_value = len(names)
         self._attr_extra_state_attributes = {"recipes": [n for n in names if n]}
 

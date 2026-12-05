@@ -52,7 +52,7 @@ content: |
   {{ state_attr('sensor.paprika_selected_recipe', 'directions') }}
 ```
 
-The **Paprika recipes** sensor (`sensor.paprika_recipes`) counts the recipes in the account, leaving out the trash, and lists their names, sorted ignoring case and accents, in its `recipes` attribute, for a dashboard to show which recipes there are. It mirrors the library fetched for searching, so it stays unknown until a first search; updating the entity (`homeassistant.update_entity`) catches up on recipes changed in Paprika. The names are left out of the recorder.
+The **Paprika recipes** sensor (`sensor.paprika_recipes`) counts the recipes in the account, leaving out the trash, and lists their names, sorted ignoring case, accents and leading punctuation, in its `recipes` attribute, for a dashboard to show which recipes there are. It mirrors the library fetched for searching, so it stays unknown until a first search; updating the entity (`homeassistant.update_entity`) catches up on recipes changed in Paprika. The names are left out of the recorder.
 
 Paprika's API lists recipes without their names, so the first search fetches every recipe, one at a time; Paprika limits how fast recipes can be fetched, so with a large collection this can take several minutes. The recipes are saved, so later searches, also after a restart, fetch only the recipes that changed. Once you have searched, Home Assistant catches up on changed recipes in the background when it starts.
 
